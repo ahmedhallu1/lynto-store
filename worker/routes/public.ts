@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppContext } from '../env';
 import { loadSettings, toPublicSettings } from '../lib/settings';
-import { bad, clientIp, enforceRate, ipHash, notFound, normalizePhone, now, HttpError } from '../lib/util';
+import { bad, clientIp, enforceRate, enforceRecipientCap, cleanLine, hasLinkOrMarkup, isBlockedEmail, ipHash, notFound, normalizePhone, now, HttpError } from '../lib/util';
 import { getPublishedProduct, listCategories, listPublishedProducts, listPublishedProductCards } from '../services/catalog';
 import { cancelOrder, createOrder, customerOrderView, orderByToken, quote, submitProof } from '../services/orders';
 import { dispatchPending } from '../services/notifications';
@@ -50,8 +50,8 @@ const checkoutSchema = z.object({
   idempotency_key: z.string().min(16).max(80),
   lang: z.enum(['ar', 'en']),
   customer: z.object({
-    name: z.string().trim().min(2).max(80),
-    email: z.string().trim().toLowerCase().max(254).regex(/^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,24}$/),
+    name: z.string().max(200).transform(cleanLine).pipe(z.string().min(2).max(80)).refine((v) => !hasLinkOrMarkup(v), 'invalid_name'),
+    email: z.string().trim().toLowerCase().max(254).regex(/^[^\s@<>"',;]{1,64}@[^\s@<>"',;]{1,190}\.[^\s@<>"',;]{2,24}$/).refine((v) => !isBlockedEmail(v), 'invalid_email'),
     whatsapp: z.string().trim().max(24),
     preferred_channel: z.enum(['whatsapp', 'email']),
     whatsapp_optin: z.boolean().default(false),
@@ -65,9 +65,11 @@ const checkoutSchema = z.object({
 
 publicRoutes.post('/orders', async (c) => {
   const ih = await ipHash(c.env, clientIp(c));
-  await enforceRate(c.env, `order:${ih}`, 30, 3600_000, true);
+  await enforceRate(c.env, `order:${ih}`, 12, 3600_000, true);
+  await enforceRate(c.env, 'order:global', 200, 3600_000, true);
   const parsed = checkoutSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw bad('invalid_input', 'Please check the form fields.', parsed.error.issues.map((i) => i.path.join('.')));
+  await enforceRecipientCap(c.env, 'order', parsed.data.customer.email, 8, 86_400_000);
   const phone = normalizePhone(parsed.data.customer.whatsapp);
   if (!phone) throw bad('invalid_whatsapp', 'Enter a valid WhatsApp number with country code.', ['customer.whatsapp']);
   const result = await createOrder(c.env, { ...parsed.data, customer: { ...parsed.data.customer, whatsapp: phone } }, ih);
@@ -104,8 +106,8 @@ publicRoutes.post('/orders/:number/cancel', async (c) => {
 });
 
 const supportSchema = z.object({
-  name: z.string().trim().min(2).max(80),
-  contact: z.string().trim().min(5).max(120),
+  name: z.string().max(200).transform(cleanLine).pipe(z.string().min(2).max(80)).refine((v) => !hasLinkOrMarkup(v), 'invalid_name'),
+  contact: z.string().max(200).transform(cleanLine).pipe(z.string().min(5).max(120)),
   topic: z.enum(['order', 'payment', 'activation', 'replacement', 'refund', 'deletion', 'other']),
   message: z.string().trim().min(5).max(2000),
   order_number: z.string().trim().max(12).optional().default(''),
@@ -116,10 +118,18 @@ const supportSchema = z.object({
 
 publicRoutes.post('/support', async (c) => {
   const ih = await ipHash(c.env, clientIp(c));
-  await enforceRate(c.env, `support:${ih}`, 6, 3600_000, true);
+  await enforceRate(c.env, `support:${ih}`, 4, 3600_000, true);
+  await enforceRate(c.env, 'support:global', 40, 3600_000, true);
   const parsed = supportSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw bad('invalid_input', 'Please check the form fields.', parsed.error.issues.map((i) => i.path.join('.')));
   const d = parsed.data;
+  // Contact must be a plain email or phone number: never free text that could carry headers or links.
+  const contactEmail = /^[^\s@<>"',;]{1,64}@[^\s@<>"',;]{1,190}\.[^\s@<>"',;]{2,24}$/.test(d.contact.toLowerCase());
+  const contactPhone = normalizePhone(d.contact);
+  if (!contactEmail && !contactPhone) throw bad('invalid_contact', 'Enter a valid email or WhatsApp number.', ['contact']);
+  if (contactEmail && isBlockedEmail(d.contact)) throw bad('invalid_contact', 'Enter a valid email or WhatsApp number.', ['contact']);
+  d.contact = contactEmail ? d.contact.toLowerCase() : contactPhone!;
+  await enforceRecipientCap(c.env, 'support', d.contact, 3, 86_400_000);
   let orderId: string | null = null, verified = 0;
   if (d.order_number) {
     const num = d.order_number.toUpperCase();

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { AppContext } from '../env';
 import { accessGate, createSession, csrfOk, destroySession, readSession, requireAdmin } from '../lib/auth';
 import { PBKDF2_ITERATIONS, base32Encode, decryptText, encryptText, hashPassword, newId, randomBytes, timingSafeEqual, verifyPassword, verifyTotp } from '../lib/crypto';
-import { HttpError, audit, bad, clientIp, enforceRate, forbidden, ipHash, now } from '../lib/util';
+import { HttpError, audit, bad, canonicalLoginKey, clientIp, enforceRate, forbidden, ipHash, now } from '../lib/util';
 
 export const adminAuth = new Hono<AppContext>();
 
@@ -50,8 +50,14 @@ adminAuth.post('/login', async (c) => {
   await enforceRate(c.env, `login-ip:${ih}`, 10, 900_000);
   const body = z.object({ email: z.string().trim().toLowerCase().max(254), password: z.string().max(200) }).safeParse(await c.req.json().catch(() => null));
   if (!body.success) throw bad('invalid_input');
-  await enforceRate(c.env, `login-email:${body.data.email}`, 6, 900_000);
   const a = await c.env.DB.prepare('SELECT * FROM admins WHERE email = ? AND disabled = 0').bind(body.data.email).first<any>();
+  // Real account: strict per-account throttle. Unknown emails (scanners) share a global budget so rotating
+  // addresses/IPs cannot multiply attempts, without letting an attacker lock the owner out.
+  if (a) await enforceRate(c.env, `login-acct:${a.id}`, 6, 900_000);
+  else {
+    await enforceRate(c.env, 'login-unknown:global', 30, 900_000);
+    await enforceRate(c.env, `login-email:${canonicalLoginKey(body.data.email)}`, 3, 900_000);
+  }
   // Always run a hash comparison to keep timing similar for unknown emails.
   const ok = a ? await verifyPassword(body.data.password, a.password_hash) : (await verifyPassword(body.data.password, `pbkdf2$sha256$${PBKDF2_ITERATIONS}$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA`), false);
   if (!a || !ok) {

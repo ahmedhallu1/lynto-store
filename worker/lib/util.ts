@@ -107,3 +107,30 @@ export function parseCsv(text: string): Array<Record<string, string>> {
   const head = rows[0].map((h) => h.trim());
   return rows.slice(1).map((r) => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? '').replace(/^'(?=[=+\-@])/, '')])));
 }
+
+// ---- Abuse hardening (header/content injection, disposable mailboxes, login key canonicalisation) ----
+
+/** Strip control characters (incl. CR/LF/NUL) and collapse whitespace. For single-line fields. */
+export function cleanLine(s: string): string {
+  return s.normalize('NFKC').replace(/[\u0000-\u001f\u007f-\u009f  ​-‏‪-‮⁦-⁩﻿]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+/** True when the text carries a link or markup that could be abused in branded emails. */
+export function hasLinkOrMarkup(s: string): boolean {
+  return /[<>]|https?:|www\.|\b[a-z0-9-]+\.(?:com|net|org|io|co|cc|me|ly|ru|xyz|top|info|biz|site|online|link|click)\b/i.test(s);
+}
+const DISPOSABLE = ['maildrop.cc', 'euploading.com', 'mailinator.com', 'guerrillamail.com', 'sharklasers.com', 'yopmail.com', 'tempmail.com', '10minutemail.com', 'trashmail.com',
+  'getnada.com', 'dispostable.com', 'throwawaymail.com', 'mailnesia.com', 'mintemail.com', 'fakeinbox.com', 'temp-mail.org', 'ex.org', 'x.com'];
+/** Emails that are obviously fake/disposable or reserved example domains. */
+export function isBlockedEmail(email: string): boolean {
+  const d = email.toLowerCase().split('@')[1] ?? '';
+  return /(^|\.)example\.(com|org|net)$/.test(d) || d === 'example' || DISPOSABLE.some((x) => d === x || d.endsWith('.' + x));
+}
+/** Canonical form used as a rate-limit key so look-alike variants share one counter. */
+export function canonicalLoginKey(email: string): string {
+  return cleanLine(email).toLowerCase().replace(/\s+/g, '').replace(/\.+$/, '').slice(0, 254);
+}
+/** Per-recipient cap so the site cannot be used to mail-bomb or phish a third party. */
+export async function enforceRecipientCap(env: Env, kind: string, recipient: string, limit: number, windowMs: number) {
+  const key = `rcpt:${kind}:${(await hmacHex(env.TOKEN_SECRET, 'rcpt:' + recipient.toLowerCase())).slice(0, 24)}`;
+  await enforceRate(env, key, limit, windowMs);
+}
