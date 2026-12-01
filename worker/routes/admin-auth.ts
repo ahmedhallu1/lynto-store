@@ -53,8 +53,12 @@ adminAuth.post('/login', async (c) => {
   const a = await c.env.DB.prepare('SELECT * FROM admins WHERE email = ? AND disabled = 0').bind(body.data.email).first<any>();
   // Real account: strict per-account throttle. Unknown emails (scanners) share a global budget so rotating
   // addresses/IPs cannot multiply attempts, without letting an attacker lock the owner out.
-  if (a) await enforceRate(c.env, `login-acct:${a.id}`, 6, 900_000);
-  else {
+  // The per-account budget is keyed by IP too: someone guessing from their own IP is stopped after 6 tries
+  // but cannot lock the owner out of their own login; a looser account-wide cap still stops distributed guessing.
+  if (a) {
+    await enforceRate(c.env, `login-acct:${a.id}:${ih}`, 6, 900_000);
+    await enforceRate(c.env, `login-acct:${a.id}`, 40, 900_000);
+  } else {
     await enforceRate(c.env, 'login-unknown:global', 30, 900_000);
     await enforceRate(c.env, `login-email:${canonicalLoginKey(body.data.email)}`, 3, 900_000);
   }
