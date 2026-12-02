@@ -208,7 +208,7 @@ function ScheduleEditor({ s, setS }: { s: BusinessSettings; setS: (s: BusinessSe
   );
 }
 
-export function SecretInput({ name, label, secrets, onSaved, setMsg }: { name: string; label: string; secrets: SettingsResp['secrets']; onSaved: () => void; setMsg: (m: any) => void }) {
+function SecretInput({ name, label, secrets, onSaved, setMsg }: { name: string; label: string; secrets: SettingsResp['secrets']; onSaved: () => void; setMsg: (m: any) => void }) {
   const [v, setV] = useState('');
   const st = secrets[name];
   return (
