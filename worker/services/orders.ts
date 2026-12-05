@@ -3,7 +3,7 @@ import type { BusinessSettings, CustomerField } from '../../shared/types';
 import { checkoutBlockers } from '../../shared/defaults';
 import { addCalendarPeriod, addWorkingMinutes } from '../../shared/schedule';
 import { decryptText, encryptText, hmacHex, newId, randomCode, randomToken, sha256Hex } from '../lib/crypto';
-import { HttpError, bad, conflict, notFound, now, orderEventStmt, parseJSON, baseUrl } from '../lib/util';
+import { EMAIL_RE, HttpError, bad, conflict, notFound, now, orderEventStmt, parseJSON, baseUrl } from '../lib/util';
 import { loadSettings } from '../lib/settings';
 import { isSellablePlan, type PlanRow, type ProductRow } from './catalog';
 import { notificationStmts, ownerAlertStmts, planCustomerChannels, recipientFor, type OrderForNotify } from './notifications';
@@ -37,7 +37,6 @@ export type CheckoutInput = {
   tracking_consent: boolean;
 };
 
-const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,24}$/;
 
 export function validateFields(defs: CustomerField[], input: Record<string, string>, lang: 'ar' | 'en'): { values: Record<string, string>; errors: string[] } {
   const values: Record<string, string> = {};

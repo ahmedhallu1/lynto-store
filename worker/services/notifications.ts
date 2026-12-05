@@ -3,7 +3,7 @@ import type { BusinessSettings } from '../../shared/types';
 import { getSecret, loadSettings } from '../lib/settings';
 import { OWNER_ALERT_FALLBACK } from '../../shared/defaults';
 import { decryptText, newId } from '../lib/crypto';
-import { baseUrl, isProd, now, rateLimit } from '../lib/util';
+import { EMAIL_RE, baseUrl, isProd, now, rateLimit } from '../lib/util';
 import { emailHtml, renderCustomer, renderOwner, type CustomerEvent, type NotificationEvent, type OwnerEvent } from './messages';
 
 export type Channel = 'email' | 'whatsapp' | 'manual';
@@ -62,7 +62,8 @@ export type OrderForNotify = {
 export async function planCustomerChannels(env: Env, s: BusinessSettings, order: OrderForNotify, event: CustomerEvent): Promise<Channel[]> {
   const h = await channelHealth(env, s);
   const ch: Channel[] = [];
-  if (h.email.usable && order.customer_email) ch.push('email');
+  // Re-checked here too: rows created before the stricter rule must not reach the provider.
+  if (h.email.usable && EMAIL_RE.test(order.customer_email.trim())) ch.push('email');
   const tpl = s.notifications.whatsapp_templates[event];
   if (h.whatsapp.usable && order.whatsapp_optin && tpl?.name) ch.push('whatsapp');
   if ((order.preferred_channel === 'whatsapp' && !ch.includes('whatsapp')) || ch.length === 0) ch.push('manual');
@@ -72,7 +73,7 @@ export async function planCustomerChannels(env: Env, s: BusinessSettings, order:
 /** Support acknowledgements: email only, and only when the contact is an email address and sending works. */
 export async function planSupportChannels(env: Env, s: BusinessSettings, contact: string): Promise<Channel[]> {
   const h = await channelHealth(env, s);
-  return h.email.usable && /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,24}$/.test(contact.trim()) ? ['email'] : [];
+  return h.email.usable && EMAIL_RE.test(contact.trim()) ? ['email'] : [];
 }
 
 /** Build INSERT OR IGNORE statements for notifications. `guardSql` makes the insert conditional (atomic with the action). */

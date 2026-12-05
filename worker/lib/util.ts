@@ -22,6 +22,14 @@ export async function ipHash(env: Env, ip: string): Promise<string> {
 }
 
 /** Fixed-window rate limiting backed by D1. Returns false when the limit is exceeded. */
+/**
+ * An address a mail provider will deliver to: practical ASCII local part, letter/digit/hyphen domain
+ * labels and a letter TLD. The old `[^\s@]` pattern let through `a@b.cc,c` (two recipients),
+ * `x@https://host/?a=.xy` and `=1+1@x.xyz`.
+ */
+export const EMAIL_RE = /^(?!\.)(?!.*\.\.)[A-Za-z0-9._%+-]{1,64}(?<!\.)@(?=.{4,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
+
+
 export async function rateLimit(env: Env, key: string, limit: number, windowMs: number): Promise<boolean> {
   const t = now();
   const row = await env.DB.prepare(
@@ -111,7 +119,8 @@ export function parseCsv(text: string): Array<Record<string, string>> {
 // ---- Abuse hardening (header/content injection, disposable mailboxes, login key canonicalisation) ----
 
 /** Strip control characters (incl. CR/LF/NUL) and collapse whitespace. For single-line fields. */
-const CTRL_RE = new RegExp('[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]', 'g');
+// Every control and invisible format character (bidi overrides, zero-width, soft hyphen, word joiner, BOM).
+const CTRL_RE = /[\p{Cc}\p{Cf}\u2028\u2029]/gu;
 export function cleanLine(s: string): string {
   return s.normalize('NFKC').replace(CTRL_RE, ' ').replace(/\s+/g, ' ').trim();
 }

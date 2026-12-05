@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppContext } from '../env';
 import { loadSettings, toPublicSettings } from '../lib/settings';
-import { bad, clientIp, emailDomainAcceptsMail, enforceRate, enforceRecipientCap, cleanLine, hasLinkOrMarkup, isBlockedEmail, isProd, ipHash, notFound, normalizePhone, now, HttpError } from '../lib/util';
+import { EMAIL_RE, bad, clientIp, emailDomainAcceptsMail, enforceRate, enforceRecipientCap, cleanLine, hasLinkOrMarkup, isBlockedEmail, isProd, ipHash, notFound, normalizePhone, now, HttpError } from '../lib/util';
 import { getPublishedProduct, listCategories, listPublishedProducts, listPublishedProductCards } from '../services/catalog';
 import { cancelOrder, createOrder, customerOrderView, orderByToken, quote, submitProof } from '../services/orders';
 import { dispatchPending } from '../services/notifications';
@@ -51,7 +51,7 @@ const checkoutSchema = z.object({
   lang: z.enum(['ar', 'en']),
   customer: z.object({
     name: z.string().max(200).transform(cleanLine).pipe(z.string().min(2).max(80)).refine((v) => !hasLinkOrMarkup(v), 'invalid_name'),
-    email: z.string().trim().toLowerCase().max(254).regex(/^[^\s@<>"',;]{1,64}@[^\s@<>"',;]{1,190}\.[^\s@<>"',;]{2,24}$/).refine((v) => !isBlockedEmail(v), 'invalid_email'),
+    email: z.string().trim().toLowerCase().max(254).regex(EMAIL_RE).refine((v) => !isBlockedEmail(v), 'invalid_email'),
     whatsapp: z.string().trim().max(24),
     preferred_channel: z.enum(['whatsapp', 'email']),
     whatsapp_optin: z.boolean().default(false),
@@ -129,7 +129,7 @@ publicRoutes.post('/support', async (c) => {
   if (!parsed.success) throw bad('invalid_input', 'Please check the form fields.', parsed.error.issues.map((i) => i.path.join('.')));
   const d = parsed.data;
   // Contact must be a plain email or phone number: never free text that could carry headers or links.
-  const contactEmail = /^[^\s@<>"',;]{1,64}@[^\s@<>"',;]{1,190}\.[^\s@<>"',;]{2,24}$/.test(d.contact.toLowerCase());
+  const contactEmail = EMAIL_RE.test(d.contact);
   const contactPhone = normalizePhone(d.contact);
   if (!contactEmail && !contactPhone) throw bad('invalid_contact', 'Enter a valid email or WhatsApp number.', ['contact']);
   if (contactEmail && (isBlockedEmail(d.contact) || (isProd(c.env) && !(await emailDomainAcceptsMail(d.contact))))) throw bad('invalid_contact', 'Enter a valid email or WhatsApp number.', ['contact']);

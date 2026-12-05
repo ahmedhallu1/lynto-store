@@ -11,7 +11,8 @@ import { Icon } from '../components/icons';
 import { Alert, Badge, Button, Field, Input, ProductMark, Select, Spinner, cx } from '../components/ui';
 import { usePageTitle } from '../components/usePageTitle';
 
-const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,24}$/;
+// Same rule as the server (worker/lib/util.ts).
+const EMAIL_RE = /^(?!\.)(?!.*\.\.)[A-Za-z0-9._%+-]{1,64}(?<!\.)@(?=.{4,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
 
 export function ProductPage({ slug }: { slug: string }) {
   const { t, href, lang, pick } = useI18n();

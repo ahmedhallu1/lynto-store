@@ -26,6 +26,9 @@ export type Rendered = { subject: string; preheader: string; text: string; cta: 
 
 export function renderCustomer(event: CustomerEvent, m: MessageContext): Rendered {
   const ar = m.lang === 'ar';
+  // Never greet by the typed name: these messages go to an address nobody has verified yet, and a
+  // "name" is free text (links, payment instructions). WhatsApp templates keep their {{1}} slot.
+  const greet = ar ? 'بيك' : 'there';
   const total = formatEGP(m.total_piastres, m.lang);
   const due = m.due_at ? formatInZone(m.due_at, m.lang) : '';
   const exp = m.expires_at ? formatInZone(m.expires_at, m.lang, 'Africa/Cairo', false) : '';
@@ -37,36 +40,36 @@ export function renderCustomer(event: CustomerEvent, m: MessageContext): Rendere
   switch (event) {
     case 'order_received':
       return ar
-        ? p(`استلمنا طلبك ${m.number}`, 'هنتواصل معاك ونبعتلك بيانات الدفع.', `أهلاً ${m.name}،\nاستلمنا طلبك رقم ${m.number} بإجمالي ${total}.\nهنتواصل معاك في أقرب وقت ونبعتلك بيانات الدفع. من فضلك متحوّلش أي مبلغ قبل ما نكلمك. وبعد ما تدفع، ارفع صورة إيصال التحويل من صفحة طلبك.\nطلبك دلوقتي: في انتظار الدفع.`, 'افتح صفحة الطلب', [m.name, m.number, total, m.link])
-        : p(`We received your order ${m.number}`, 'We will contact you with the payment details.', `Hi ${m.name},\nWe received order ${m.number} for ${total}.\nWe will contact you shortly with the payment details. Please do not transfer anything until you hear from us. After you pay, upload your transfer receipt on your order page.\nStatus: awaiting payment.`, 'Open your order', [m.name, m.number, total, m.link]);
+        ? p(`استلمنا طلبك ${m.number}`, 'هنتواصل معاك ونبعتلك بيانات الدفع.', `أهلاً بيك،\nاستلمنا طلبك رقم ${m.number} بإجمالي ${total}.\nهنتواصل معاك في أقرب وقت ونبعتلك بيانات الدفع. من فضلك متحوّلش أي مبلغ قبل ما نكلمك. وبعد ما تدفع، ارفع صورة إيصال التحويل من صفحة طلبك.\nطلبك دلوقتي: في انتظار الدفع.`, 'افتح صفحة الطلب', [greet, m.number, total, m.link])
+        : p(`We received your order ${m.number}`, 'We will contact you with the payment details.', `Hi there,\nWe received order ${m.number} for ${total}.\nWe will contact you shortly with the payment details. Please do not transfer anything until you hear from us. After you pay, upload your transfer receipt on your order page.\nStatus: awaiting payment.`, 'Open your order', [greet, m.number, total, m.link]);
     case 'payment_reminder':
       return ar
-        ? p(`طلبك ${m.number} لسه مستني التحويل`, 'لو حوّلت، ارفع الإيصال من صفحة طلبك.', `أهلاً ${m.name}،\nطلبك رقم ${m.number} لسه مستني التحويل بقيمة ${total}.\nلو حوّلت المبلغ، ارفع صورة الإيصال من صفحة طلبك عشان نأكد الدفع ونبدأ التجهيز.\nالطلبات اللي مفيهاش تحويل بتتلغي أوتوماتيك بعد فترة. لو غيّرت رأيك مفيش أي مشكلة.`, 'افتح صفحة الطلب', [m.name, m.number, total, m.link])
-        : p(`Your order ${m.number} is still waiting for payment`, 'If you have transferred, upload the receipt on your order page.', `Hi ${m.name},\nOrder ${m.number} is still waiting for a transfer of ${total}.\nIf you have already paid, upload the receipt on your order page so we can verify it and start preparing your order.\nOrders without a transfer are cancelled automatically after a while. If you changed your mind, no problem.`, 'Open your order', [m.name, m.number, total, m.link]);
+        ? p(`طلبك ${m.number} لسه مستني التحويل`, 'لو حوّلت، ارفع الإيصال من صفحة طلبك.', `أهلاً بيك،\nطلبك رقم ${m.number} لسه مستني التحويل بقيمة ${total}.\nلو حوّلت المبلغ، ارفع صورة الإيصال من صفحة طلبك عشان نأكد الدفع ونبدأ التجهيز.\nالطلبات اللي مفيهاش تحويل بتتلغي أوتوماتيك بعد فترة. لو غيّرت رأيك مفيش أي مشكلة.`, 'افتح صفحة الطلب', [greet, m.number, total, m.link])
+        : p(`Your order ${m.number} is still waiting for payment`, 'If you have transferred, upload the receipt on your order page.', `Hi there,\nOrder ${m.number} is still waiting for a transfer of ${total}.\nIf you have already paid, upload the receipt on your order page so we can verify it and start preparing your order.\nOrders without a transfer are cancelled automatically after a while. If you changed your mind, no problem.`, 'Open your order', [greet, m.number, total, m.link]);
     case 'proof_rejected':
       return ar
-        ? p(`محتاجين إيصال تحويل تاني لطلب ${m.number}`, 'مقدرناش نأكد الدفع — ارفع إيصال جديد.', `أهلاً ${m.name}،\nراجعنا إيصال التحويل لطلب ${m.number} ومقدرناش نأكد الدفع.\nالسبب: ${m.reason ?? ''}\nممكن ترفع إيصال جديد من صفحة طلبك.`, 'ارفع إيصال جديد', [m.name, m.number, m.reason ?? '', m.link])
-        : p(`Please resubmit your payment proof for ${m.number}`, 'We could not confirm the payment — upload a new receipt.', `Hi ${m.name},\nWe reviewed the transfer receipt for order ${m.number} and could not confirm the payment.\nReason: ${m.reason ?? ''}\nYou can upload a new receipt on your order page.`, 'Upload a new receipt', [m.name, m.number, m.reason ?? '', m.link]);
+        ? p(`محتاجين إيصال تحويل تاني لطلب ${m.number}`, 'مقدرناش نأكد الدفع — ارفع إيصال جديد.', `أهلاً بيك،\nراجعنا إيصال التحويل لطلب ${m.number} ومقدرناش نأكد الدفع.\nالسبب: ${m.reason ?? ''}\nممكن ترفع إيصال جديد من صفحة طلبك.`, 'ارفع إيصال جديد', [greet, m.number, m.reason ?? '', m.link])
+        : p(`Please resubmit your payment proof for ${m.number}`, 'We could not confirm the payment — upload a new receipt.', `Hi there,\nWe reviewed the transfer receipt for order ${m.number} and could not confirm the payment.\nReason: ${m.reason ?? ''}\nYou can upload a new receipt on your order page.`, 'Upload a new receipt', [greet, m.number, m.reason ?? '', m.link]);
     case 'payment_confirmed':
       return ar
-        ? p(`تم تأكيد الدفع لطلب ${m.number}`, 'اشتراكك بيتجهز دلوقتي.', `أهلاً ${m.name}،\nتم تأكيد الدفع لطلب ${m.number}، واشتراكك بيتجهز دلوقتي.${due ? `\nهيوصلك في موعد أقصاه ${due} (بتوقيت القاهرة).` : ''}`, 'تابع طلبك', [m.name, m.number, due, m.link], due ? [...orderRows, [L.due, due]] : orderRows)
-        : p(`Payment confirmed for ${m.number}`, 'Your subscription is being prepared.', `Hi ${m.name},\nPayment for order ${m.number} is confirmed. Your subscription is being prepared.${due ? `\nExpected by ${due} (Cairo time).` : ''}`, 'Track your order', [m.name, m.number, due, m.link], due ? [...orderRows, [L.due, due]] : orderRows);
+        ? p(`تم تأكيد الدفع لطلب ${m.number}`, 'اشتراكك بيتجهز دلوقتي.', `أهلاً بيك،\nتم تأكيد الدفع لطلب ${m.number}، واشتراكك بيتجهز دلوقتي.${due ? `\nهيوصلك في موعد أقصاه ${due} (بتوقيت القاهرة).` : ''}`, 'تابع طلبك', [greet, m.number, due, m.link], due ? [...orderRows, [L.due, due]] : orderRows)
+        : p(`Payment confirmed for ${m.number}`, 'Your subscription is being prepared.', `Hi there,\nPayment for order ${m.number} is confirmed. Your subscription is being prepared.${due ? `\nExpected by ${due} (Cairo time).` : ''}`, 'Track your order', [greet, m.number, due, m.link], due ? [...orderRows, [L.due, due]] : orderRows);
     case 'order_delivered':
       return ar
-        ? p(`طلبك ${m.number} جاهز`, 'تفاصيل التفعيل في صفحة طلبك الآمنة.', `أهلاً ${m.name}،\nطلبك ${m.number} اتسلّم. تفاصيل التفعيل موجودة في صفحة طلبك الآمنة.`, 'اعرض تفاصيل التفعيل', [m.name, m.number, m.link])
-        : p(`Your order ${m.number} is ready`, 'Your activation details are on your private order page.', `Hi ${m.name},\nOrder ${m.number} has been delivered. Your activation details are on your private order page.`, 'View activation details', [m.name, m.number, m.link]);
+        ? p(`طلبك ${m.number} جاهز`, 'تفاصيل التفعيل في صفحة طلبك الآمنة.', `أهلاً بيك،\nطلبك ${m.number} اتسلّم. تفاصيل التفعيل موجودة في صفحة طلبك الآمنة.`, 'اعرض تفاصيل التفعيل', [greet, m.number, m.link])
+        : p(`Your order ${m.number} is ready`, 'Your activation details are on your private order page.', `Hi there,\nOrder ${m.number} has been delivered. Your activation details are on your private order page.`, 'View activation details', [greet, m.number, m.link]);
     case 'item_delivered':
       return ar
-        ? p(`جزء من طلبك ${m.number} جاهز`, 'والباقي جاري تجهيزه.', `أهلاً ${m.name}،\nجزء من طلبك ${m.number} اتسلّم، والباقي جاري تجهيزه. التفاصيل في صفحة طلبك الآمنة.`, 'اعرض التفاصيل', [m.name, m.number, m.link])
-        : p(`Part of your order ${m.number} is ready`, 'The rest is being prepared.', `Hi ${m.name},\nPart of order ${m.number} has been delivered; the rest is being prepared. Details are on your private order page.`, 'View details', [m.name, m.number, m.link]);
+        ? p(`جزء من طلبك ${m.number} جاهز`, 'والباقي جاري تجهيزه.', `أهلاً بيك،\nجزء من طلبك ${m.number} اتسلّم، والباقي جاري تجهيزه. التفاصيل في صفحة طلبك الآمنة.`, 'اعرض التفاصيل', [greet, m.number, m.link])
+        : p(`Part of your order ${m.number} is ready`, 'The rest is being prepared.', `Hi there,\nPart of order ${m.number} has been delivered; the rest is being prepared. Details are on your private order page.`, 'View details', [greet, m.number, m.link]);
     case 'renewal_reminder':
       return ar
-        ? p(`اشتراك ${m.product} قرب يخلص`, 'التجديد بطلب جديد — مفيش خصم أوتوماتيك.', `أهلاً ${m.name}،\nاشتراك ${m.product} من طلب ${m.number} هينتهي يوم ${exp}.\nلو حابب تجدد، اعمل طلب جديد من المتجر. التجديد مش بيتم أوتوماتيك ومفيش خصم من غير طلب منك.`, 'جدّد من المتجر', [m.name, m.product ?? '', exp, m.store_url], [[L.product, m.product ?? ''], [L.order, m.number], [L.ends, exp]])
-        : p(`Your ${m.product} subscription ends soon`, 'Renewal needs a new order — nothing is charged automatically.', `Hi ${m.name},\nYour ${m.product} subscription from order ${m.number} ends on ${exp}.\nTo renew, place a new order in the store. Renewals are never automatic and you are never charged without a new order.`, 'Renew in the store', [m.name, m.product ?? '', exp, m.store_url], [[L.product, m.product ?? ''], [L.order, m.number], [L.ends, exp]]);
+        ? p(`اشتراك ${m.product} قرب يخلص`, 'التجديد بطلب جديد — مفيش خصم أوتوماتيك.', `أهلاً بيك،\nاشتراك ${m.product} من طلب ${m.number} هينتهي يوم ${exp}.\nلو حابب تجدد، اعمل طلب جديد من المتجر. التجديد مش بيتم أوتوماتيك ومفيش خصم من غير طلب منك.`, 'جدّد من المتجر', [greet, m.product ?? '', exp, m.store_url], [[L.product, m.product ?? ''], [L.order, m.number], [L.ends, exp]])
+        : p(`Your ${m.product} subscription ends soon`, 'Renewal needs a new order — nothing is charged automatically.', `Hi there,\nYour ${m.product} subscription from order ${m.number} ends on ${exp}.\nTo renew, place a new order in the store. Renewals are never automatic and you are never charged without a new order.`, 'Renew in the store', [greet, m.product ?? '', exp, m.store_url], [[L.product, m.product ?? ''], [L.order, m.number], [L.ends, exp]]);
     case 'support_received':
       return ar
-        ? p(`وصلنا رسالتك ${m.number}`, 'هنرد عليك في أقرب وقت.', `أهلاً ${m.name}،\nوصلتنا رسالتك وسجّلناها برقم ${m.number}. هنرد عليك في أقرب وقت.\nلو الموضوع مستعجل وبخصوص طلب، ابعتلنا رقم الطلب على واتساب.`, 'افتح المتجر', [], [[L.ticket, m.number]])
-        : p(`We received your message ${m.number}`, 'We will reply as soon as possible.', `Hi ${m.name},\nWe received your message and logged it as ${m.number}. We will reply as soon as possible.\nIf it is urgent and about an order, send us the order number on WhatsApp.`, 'Open the store', [], [[L.ticket, m.number]]);
+        ? p(`وصلنا رسالتك ${m.number}`, 'هنرد عليك في أقرب وقت.', `أهلاً بيك،\nوصلتنا رسالتك وسجّلناها برقم ${m.number}. هنرد عليك في أقرب وقت.\nلو الموضوع مستعجل وبخصوص طلب، ابعتلنا رقم الطلب على واتساب.`, 'افتح المتجر', [], [[L.ticket, m.number]])
+        : p(`We received your message ${m.number}`, 'We will reply as soon as possible.', `Hi there,\nWe received your message and logged it as ${m.number}. We will reply as soon as possible.\nIf it is urgent and about an order, send us the order number on WhatsApp.`, 'Open the store', [], [[L.ticket, m.number]]);
   }
 }
 
