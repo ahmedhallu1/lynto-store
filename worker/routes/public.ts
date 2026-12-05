@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppContext } from '../env';
 import { loadSettings, toPublicSettings } from '../lib/settings';
-import { bad, clientIp, enforceRate, enforceRecipientCap, cleanLine, hasLinkOrMarkup, isBlockedEmail, ipHash, notFound, normalizePhone, now, HttpError } from '../lib/util';
+import { bad, clientIp, emailDomainAcceptsMail, enforceRate, enforceRecipientCap, cleanLine, hasLinkOrMarkup, isBlockedEmail, isProd, ipHash, notFound, normalizePhone, now, HttpError } from '../lib/util';
 import { getPublishedProduct, listCategories, listPublishedProducts, listPublishedProductCards } from '../services/catalog';
 import { cancelOrder, createOrder, customerOrderView, orderByToken, quote, submitProof } from '../services/orders';
 import { dispatchPending } from '../services/notifications';
@@ -66,12 +66,15 @@ const checkoutSchema = z.object({
 publicRoutes.post('/orders', async (c) => {
   const ih = await ipHash(c.env, clientIp(c));
   await enforceRate(c.env, `order:${ih}`, 12, 3600_000, true);
+  await enforceRate(c.env, `order-day:${ih}`, 25, 86_400_000, true);
   await enforceRate(c.env, 'order:global', 200, 3600_000, true);
   const parsed = checkoutSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw bad('invalid_input', 'Please check the form fields.', parsed.error.issues.map((i) => i.path.join('.')));
   await enforceRecipientCap(c.env, 'order', parsed.data.customer.email, 8, 86_400_000);
   const phone = normalizePhone(parsed.data.customer.whatsapp);
   if (!phone) throw bad('invalid_whatsapp', 'Enter a valid WhatsApp number with country code.', ['customer.whatsapp']);
+  // Fake domains only produce bounces, which hurt the sending reputation of every real customer email.
+  if (isProd(c.env) && !(await emailDomainAcceptsMail(parsed.data.customer.email))) throw bad('invalid_email', 'This email address cannot receive mail. Please check it.', ['customer.email']);
   const result = await createOrder(c.env, { ...parsed.data, customer: { ...parsed.data.customer, whatsapp: phone } }, ih);
   c.executionCtx.waitUntil(dispatchPending(c.env, { orderId: result.order_id }).catch(() => {}));
   return c.json({ number: result.number, token: result.token, url: result.url, duplicate: result.duplicate }, result.duplicate ? 200 : 201);
@@ -100,6 +103,7 @@ publicRoutes.post('/orders/:number/proof', async (c) => {
 });
 
 publicRoutes.post('/orders/:number/cancel', async (c) => {
+  await enforceRate(c.env, `ordercancel:${await ipHash(c.env, clientIp(c))}`, 20, 3600_000, true);
   const o = await orderByToken(c.env, c.req.param('number'), orderKey(c));
   const r = await cancelOrder(c.env, 'customer', o.id, 'Cancelled by customer', true);
   return c.json(r);
@@ -119,6 +123,7 @@ const supportSchema = z.object({
 publicRoutes.post('/support', async (c) => {
   const ih = await ipHash(c.env, clientIp(c));
   await enforceRate(c.env, `support:${ih}`, 4, 3600_000, true);
+  await enforceRate(c.env, `support-day:${ih}`, 10, 86_400_000, true);
   await enforceRate(c.env, 'support:global', 40, 3600_000, true);
   const parsed = supportSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw bad('invalid_input', 'Please check the form fields.', parsed.error.issues.map((i) => i.path.join('.')));
@@ -127,7 +132,7 @@ publicRoutes.post('/support', async (c) => {
   const contactEmail = /^[^\s@<>"',;]{1,64}@[^\s@<>"',;]{1,190}\.[^\s@<>"',;]{2,24}$/.test(d.contact.toLowerCase());
   const contactPhone = normalizePhone(d.contact);
   if (!contactEmail && !contactPhone) throw bad('invalid_contact', 'Enter a valid email or WhatsApp number.', ['contact']);
-  if (contactEmail && isBlockedEmail(d.contact)) throw bad('invalid_contact', 'Enter a valid email or WhatsApp number.', ['contact']);
+  if (contactEmail && (isBlockedEmail(d.contact) || (isProd(c.env) && !(await emailDomainAcceptsMail(d.contact))))) throw bad('invalid_contact', 'Enter a valid email or WhatsApp number.', ['contact']);
   d.contact = contactEmail ? d.contact.toLowerCase() : contactPhone!;
   await enforceRecipientCap(c.env, 'support', d.contact, 3, 86_400_000);
   let orderId: string | null = null, verified = 0;

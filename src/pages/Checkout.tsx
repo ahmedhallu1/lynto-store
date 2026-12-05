@@ -71,6 +71,7 @@ export function Checkout() {
       const err = e as ApiError;
       if (err.code === 'price_changed') setServerError(t('checkout.priceChanged'));
       else if (err.code === 'invalid_whatsapp') setErrors((x) => ({ ...x, whatsapp: pick('رقم واتساب مش صحيح', 'Invalid WhatsApp number') }));
+      else if (err.code === 'invalid_email') setErrors((x) => ({ ...x, email: pick('الإيميل ده مش بيستقبل رسايل، راجعه تاني', 'This email address cannot receive mail. Please check it.') }));
       else if (err.code === 'cart_invalid') setServerError(t('cart.unavailable'));
       else setServerError(err.message || t('common.error'));
     } finally {

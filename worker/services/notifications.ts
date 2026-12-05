@@ -3,12 +3,29 @@ import type { BusinessSettings } from '../../shared/types';
 import { getSecret, loadSettings } from '../lib/settings';
 import { OWNER_ALERT_FALLBACK } from '../../shared/defaults';
 import { decryptText, newId } from '../lib/crypto';
-import { baseUrl, isProd, now } from '../lib/util';
+import { baseUrl, isProd, now, rateLimit } from '../lib/util';
 import { emailHtml, renderCustomer, renderOwner, type CustomerEvent, type NotificationEvent, type OwnerEvent } from './messages';
 
 export type Channel = 'email' | 'whatsapp' | 'manual';
 const BACKOFF_MIN = [1, 5, 15, 60, 180];
 const MAX_ATTEMPTS = 5;
+
+/**
+ * Emails that anyone on the internet can trigger (placing an order, opening a support request, uploading a proof).
+ * They share a daily budget so a flood of fake orders cannot use up the provider's daily sending quota and
+ * block the emails that matter (payment confirmed, delivery). Over-budget rows wait and go out later; nothing is dropped.
+ */
+const PUBLIC_TRIGGERED = new Set(['order_received', 'payment_reminder', 'support_received', 'owner_new_order', 'owner_support_request', 'owner_proof_submitted']);
+const PUBLIC_EMAIL_DAILY_BUDGET = 70;
+
+/** A customer address that bounced or complained before is never emailed again (protects sender reputation). */
+async function isSuppressed(env: Env, recipient: string) {
+  const r = await env.DB.prepare(
+    `SELECT 1 FROM notifications WHERE recipient = ? AND channel = 'email' AND status = 'failed'
+     AND (last_error LIKE 'Resend: email.bounced%' OR last_error LIKE 'Resend: email.complained%') LIMIT 1`,
+  ).bind(recipient).first();
+  return !!r;
+}
 
 class PermanentError extends Error {}
 class RetryableError extends Error {}
@@ -194,6 +211,16 @@ export async function dispatchPending(env: Env, opts: { orderId?: string; limit?
     const claim = await env.DB.prepare(`UPDATE notifications SET lock_until = ?, updated_at = ? WHERE id = ? AND status = 'pending' AND lock_until < ?`).bind(t + 60_000, t, row.id, t).run();
     if (claim.meta.changes !== 1) continue;
     processed++;
+    if (row.channel === 'email' && row.audience === 'customer' && (await isSuppressed(env, row.recipient))) {
+      await env.DB.prepare(`UPDATE notifications SET status = 'failed', last_error = ?, updated_at = ?, lock_until = 0 WHERE id = ?`)
+        .bind('Suppressed: this address bounced or complained before', now(), row.id).run();
+      continue;
+    }
+    if (row.channel === 'email' && PUBLIC_TRIGGERED.has(row.event) && !(await rateLimit(env, 'mail:public-day', PUBLIC_EMAIL_DAILY_BUDGET, 86_400_000))) {
+      await env.DB.prepare(`UPDATE notifications SET next_attempt_at = ?, last_error = ?, updated_at = ?, lock_until = 0 WHERE id = ?`)
+        .bind(now() + 3600_000, 'Waiting: daily budget for automatic emails reached; will retry', now(), row.id).run();
+      continue;
+    }
     try {
       const res = await deliverOne(env, s, row);
       await env.DB.prepare(`UPDATE notifications SET status = 'sent', provider = ?, provider_message_id = ?, attempts = attempts + 1, sent_at = ?, updated_at = ?, lock_until = 0, last_error = NULL WHERE id = ?`)

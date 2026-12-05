@@ -130,6 +130,37 @@ export function isBlockedEmail(email: string): boolean {
 export function canonicalLoginKey(email: string): string {
   return cleanLine(email).toLowerCase().replace(/\s+/g, '').replace(/\.+$/, '').slice(0, 254);
 }
+/**
+ * Does the email's domain accept mail? Looks up MX records over DNS-over-HTTPS (network wait, almost no CPU).
+ * Rejects only on a clear answer (NXDOMAIN, no MX, or a "null MX"); DNS errors and timeouts let the address through.
+ */
+const mxCache = new Map<string, boolean>();
+export async function emailDomainAcceptsMail(email: string): Promise<boolean> {
+  const d = (email.toLowerCase().split('@')[1] ?? '').replace(/\.$/, '');
+  if (!d) return false;
+  const hit = mxCache.get(d);
+  if (hit !== undefined) return hit;
+  try {
+    const res = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(d)}&type=MX`, {
+      headers: { accept: 'application/dns-json' }, signal: AbortSignal.timeout(2500),
+    });
+    if (!res.ok) return true;
+    const j: any = await res.json();
+    let ok: boolean;
+    if (j.Status === 3) ok = false; // NXDOMAIN
+    else if (j.Status !== 0) return true; // SERVFAIL etc.: don't block a customer on a DNS hiccup
+    else {
+      const mx = (j.Answer ?? []).filter((a: any) => a.type === 15).map((a: any) => String(a.data).trim());
+      ok = mx.length > 0 && !mx.every((m: string) => /^0\s+\.?$/.test(m));
+    }
+    if (mxCache.size > 500) mxCache.clear();
+    mxCache.set(d, ok);
+    return ok;
+  } catch {
+    return true;
+  }
+}
+
 /** Per-recipient cap so the site cannot be used to mail-bomb or phish a third party. */
 export async function enforceRecipientCap(env: Env, kind: string, recipient: string, limit: number, windowMs: number) {
   const key = `rcpt:${kind}:${(await hmacHex(env.TOKEN_SECRET, 'rcpt:' + recipient.toLowerCase())).slice(0, 24)}`;
